@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>File Upload Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header>
+        <h1>File Upload Console</h1>
+        <p>Use this page to upload, preview, and delete images quickly.</p>
+      </header>
+
+      <section class="layout">
+        <div class="card">
+          <h2>1. Upload Image</h2>
+          <form id="uploadForm" class="upload-box">
+            <label for="fileInput">Choose an image (max 5 MB)</label>
+            <input id="fileInput" type="file" name="file" accept="image/*" />
+            <button id="uploadBtn" type="submit">Upload</button>
+          </form>
+          <div id="status" class="status">Waiting for upload...</div>
+          <div class="footer-note">Endpoint: <strong>POST /upload</strong></div>
+        </div>
+
+        <div class="card">
+          <h2>2. Uploaded Images</h2>
+          <div>
+            <button id="refreshBtn" class="ghost" type="button">
+              Refresh list
+            </button>
+          </div>
+          <div id="fileList" class="file-list"></div>
+          <div id="emptyState" class="empty" hidden>No images yet.</div>
+          <div class="footer-note">
+            Endpoint: <strong>GET /files</strong> +
+            <strong>DELETE /files/:filename</strong>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const uploadForm = document.querySelector("#uploadForm");
+      const fileInput = document.querySelector("#fileInput");
+      const statusBox = document.querySelector("#status");
+      const refreshBtn = document.querySelector("#refreshBtn");
+      const fileList = document.querySelector("#fileList");
+      const emptyState = document.querySelector("#emptyState");
+
+      const setStatus = (message, isSuccess = false) => {
+        statusBox.textContent = message;
+        statusBox.classList.toggle("success", isSuccess);
+      };
+
+      const parseJson = async (response) => {
+        const text = await response.text();
+        if (!text) return null;
+        try {
+          return JSON.parse(text);
+        } catch (error) {
+          throw new Error("Invalid JSON response from server.");
+        }
+      };
+
+      const formatDate = (value) => {
+        if (!value) return "-";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return value;
+        return date.toLocaleString("en-US");
+      };
+
+      const loadFiles = async () => {
+        fileList.innerHTML = "";
+        emptyState.hidden = true;
+
+        try {
+          const response = await fetch("/files");
+          if (!response.ok) {
+            throw new Error("Failed to fetch files.");
+          }
+
+          const files = await parseJson(response);
+          if (!files) {
+            throw new Error("Empty response from server.");
+          }
+          if (!Array.isArray(files) || files.length === 0) {
+            emptyState.hidden = false;
+            return;
+          }
+
+          files.forEach((file) => {
+            const item = document.createElement("div");
+            item.className = "file-item";
+
+            const img = document.createElement("img");
+            img.className = "thumb";
+            img.src = file.url;
+            img.alt = file.name;
+
+            const meta = document.createElement("div");
+            meta.className = "meta";
+            meta.innerHTML = `
+              <strong>${file.name}</strong>
+              <span>Uploaded: ${formatDate(file.uploadedAt)}</span>
+              <a href="${file.url}" target="_blank" rel="noopener">Open in new tab</a>
+            `;
+
+            const deleteBtn = document.createElement("button");
+            deleteBtn.textContent = "Delete";
+            deleteBtn.type = "button";
+            deleteBtn.addEventListener("click", async () => {
+              if (!confirm("Delete this image?")) return;
+              await deleteFile(file.name);
+            });
+
+            item.append(img, meta, deleteBtn);
+            fileList.appendChild(item);
+          });
+        } catch (error) {
+          emptyState.hidden = false;
+          emptyState.textContent = error.message;
+        }
+      };
+
+      const deleteFile = async (filename) => {
+        try {
+          const response = await fetch(
+            `/files/${encodeURIComponent(filename)}`,
+            {
+              method: "DELETE",
+            },
+          );
+
+          const payload = await parseJson(response);
+          if (!response.ok) {
+            throw new Error(payload?.message || "Delete failed.");
+          }
+
+          setStatus("File deleted.", true);
+          loadFiles();
+        } catch (error) {
+          setStatus(error.message, false);
+        }
+      };
+
+      uploadForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const file = fileInput.files[0];
+
+        if (!file) {
+          setStatus("Please choose an image.");
+          return;
+        }
+
+        const formData = new FormData();
+        formData.append("file", file);
+
+        try {
+          setStatus("Uploading...");
+          const response = await fetch("/upload", {
+            method: "POST",
+            body: formData,
+          });
+
+          const payload = await parseJson(response);
+          if (!response.ok) {
+            throw new Error(payload?.message || "Upload failed.");
+          }
+
+          setStatus("Upload completed!", true);
+          fileInput.value = "";
+          loadFiles();
+        } catch (error) {
+          setStatus(error.message);
+        }
+      });
+
+      refreshBtn.addEventListener("click", loadFiles);
+
+      loadFiles();
+    </script>
+  </body>
+</html>
